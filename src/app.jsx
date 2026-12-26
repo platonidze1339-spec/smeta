@@ -1,7 +1,8 @@
 import React,{useEffect,useState,useRef} from 'react'
 import {createRoot} from 'react-dom/client'
 import {FolderOpen,BookOpen,Plus,Settings,CloudCheck,CloudOff,LoaderCircle,ChevronDown,ChevronUp,MapPin,UserRound,Pencil,Printer,Download,FileText,FileSpreadsheet,FolderPlus,Undo2,Redo2,Check,ArrowUp,ArrowDown,Trash2,Copy,SlidersHorizontal,NotebookPen,CalendarDays,HelpCircle,MoreHorizontal,RefreshCw,HardDrive,Cloud,Minus} from 'lucide-react'
-import {newDoc,fresh,validate,group,uid,rub,fmt,kinds,states,lineTotal,sumGroup,dateStr,totals,today,isPreset,saveLibraryRow} from './model.mjs'
+import {newDoc,fresh,validate,group,uid,rub,fmt,kinds,states,lineTotal,sumGroup,dateStr,totals,today,isPreset,saveLibraryRow,revise,snapshotDoc,describeEdit} from './model.mjs'
+import {ProjectTools,ProjectDialog} from './project.jsx'
 import {openDB,getItem,setItem} from './storage.js'
 import {Icon,Menu,Modal,NumberField,Details,GroupEditor,Charges,RowEditor,Library,Archive} from './ui.jsx'
 import {SettingsPanel,CloudPanel,Help,trySync} from './preferences.jsx'
@@ -59,9 +60,10 @@ function App({initial}){
   return ()=>{clearInterval(poll);window.removeEventListener('online',online)}
  },[])
  useEffect(()=>{modalRef.current=modal;host.textContent=d.title+' — МояСмета'},[d.title,modal])
- function change(patch,key='',extra={}){
-  const next={...d,...patch,updated:Date.now(),sample:false}
-  if(!key||key!==lastEdit.current)remember({past:[...stack.current.past.slice(-49),d],future:[]})
+ function change(patch,key='',extra={},label,replace=false){
+  const merge=!!key&&key===lastEdit.current
+  const next=revise(d,replace?patch:{...d,...patch},label||describeEdit(d,patch),merge)
+  if(!merge)remember({past:[...stack.current.past.slice(-49),snapshotDoc(d)],future:[]})
   lastEdit.current=key
   write({...data,...extra,docs:data.docs.map(x=>x===d?next:x)})
  }
@@ -70,8 +72,9 @@ function App({initial}){
   const to=redo?future.at(-1):past.at(-1)
   if(!to)return
   lastEdit.current=''
-  remember(redo?{past:[...past,d],future:future.slice(0,-1)}:{past:past.slice(0,-1),future:[...future,d]})
-  write({...data,docs:data.docs.map(x=>x===d?{...to,updated:Date.now()}:x)})
+  const now=snapshotDoc(d)
+  remember(redo?{past:[...past,now],future:future.slice(0,-1)}:{past:past.slice(0,-1),future:[...future,now]})
+  write({...data,docs:data.docs.map(x=>x===d?revise(d,to,redo?'Повторено действие':'Отменено действие'):x)})
   collapse([])
  }
  useEffect(()=>{
@@ -87,7 +90,7 @@ function App({initial}){
  }
  function create(source){
   let doc={...newDoc(nextNum(data.docs),data.contractor),title:''}
-  if(source)doc={...source,id:uid(),title:(source.title+' (копия)').slice(0,110),num:doc.num,date:today(),state:0,sample:false,fees:{...source.fees,advance:0}}
+  if(source)doc={...snapshotDoc(source),id:uid(),title:(source.title+' (копия)').slice(0,110),num:doc.num,date:today(),updated:Date.now(),state:0,sample:false,ledger:[],fees:{...source.fees,advance:0}}
   show({type:'new',doc})
  }
  function confirm(title,message,action,back=null,label='Удалить'){show({type:'confirm',title,message,action,back,label})}
@@ -167,6 +170,7 @@ function App({initial}){
  <button onClick={()=>exportAs('xlsx')} disabled={!!busy}><FileSpreadsheet color="#158362"/>Скачать Excel</button>
  <button onClick={()=>exportAs('pdf')} disabled={!!busy}><FileText color="#e24f42"/>Скачать PDF</button>
  </Menu></div></div>
+ <ProjectTools d={d} show={show}/>
  <div className="workspace">
  <section className="panel editor" aria-label="Позиции сметы">
  <div className="tools">
@@ -236,7 +240,9 @@ function App({initial}){
  if(m.g)setGroup(m.g,{name})
  else {const g=group(name);change({groups:[...d.groups,g]});reveal(g.id)}
  close()}}/>}
- {m?.type==='row'&&<RowEditor d={d} initial={m.r} editing={!!m.r} section={m.g.id} close={close} commit={(r,g,save,name)=>insert([r],g,m.r,save,name)}/>}
+ {m?.type==='row'&&<RowEditor d={d} initial={m.r||m.seed} editing={!!m.r} section={m.g.id} close={m.seed?()=>show({type:'rooms'}):close} commit={(r,g,save,name)=>insert([r],g,m.r,save,name)}/>}
+ {m&&<ProjectDialog {...{d,m,show,close,confirm}} commit={(patch,label)=>change(patch,'',{},label)}
+ restore={doc=>{change(doc,'',{},'Восстановлена версия',true);collapse([]);close();say('Версия восстановлена')}}/>}
  {m?.type==='library'&&<Library {...{d,data,close,insert}} section={m.g.id} view={m.view} edit={(r,view)=>show({type:'custom',r,prev:{...m,view}})} remove={removeLibraryRow}/>}
  {m?.type==='custom'&&<RowEditor library initial={m.r} editing={!!m.r} close={()=>show(m.prev)} commit={r=>{
   write({...data,custom:saveLibraryRow(data.custom,r)})

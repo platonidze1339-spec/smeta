@@ -61,10 +61,65 @@ export function totals(doc){
  return {base,byKind,total,due,fees,vat,advance,amounts,bases,taxText:feeLabel(f,'vat'),advanceLabel:feeLabel(f,'advance')}
 }
 export const group = name => ({id:uid(),name,rows:[]})
+export const surfaces={walls:'Стены',floor:'Пол',ceiling:'Потолок',perimeter:'Периметр'}
+export const measureUnit=key=>key==='perimeter'?'пог. м':'м²'
+export function measure({length,width,height,openings}){
+ // Размеры в миллиметрах, результат с точностью количества в смете.
+ const mm=n=>Math.round(n*1000)
+ const perimeter=2*(mm(length)+mm(width))
+ const area=n=>Math.round(n/100)/10000
+ const floor=area(mm(length)*mm(width))
+ const walls=area(perimeter*mm(height)-Math.round(openings*1e6))
+ return {walls,floor,ceiling:floor,perimeter:perimeter/1000}
+}
+export function roomError(room){
+ if(!room.length||!room.width||!room.height)return 'Укажите длину, ширину и высоту больше нуля.'
+ const values=measure(room)
+ if(values.walls<0)return 'Площадь проёмов больше площади стен.'
+ if(!values.floor||Object.values(values).some(n=>n>1e6))return 'Проверьте размеры комнаты в метрах.'
+ return ''
+}
+export function account(d){
+ const t=totals(d)
+ const plan=d.budget??t.base
+ let spent=0,received=0
+ for(const entry of d.ledger??[]){
+  if(entry.income)received=round(received+entry.amount)
+  else spent=round(spent+entry.amount)
+ }
+ return {plan,spent,received,earned:round(received-spent),balance:round(plan-spent),due:round(t.total-received)}
+}
+export const historyLimit=30
+export function snapshotDoc({versions,...doc}){return doc}
+export function revise(previous,next,label,merge=false){
+ const versions=previous.versions??[]
+ const at=Date.now()
+ const entry={at,label,doc:snapshotDoc(previous)}
+ return {...next,updated:at,sample:false,versions:merge?versions:[entry,...versions.slice(0,historyLimit-1)]}
+}
+export function describeEdit(before,patch){
+ if(patch.title!==undefined)return 'Изменены данные сметы'
+ if(patch.state!==undefined)return 'Изменён статус'
+ if(patch.note!==undefined)return 'Изменено примечание'
+ if(patch.fees)return 'Изменены начисления'
+ const groups=patch.groups
+ if(!groups)return 'Изменена смета'
+ if(groups.length!==before.groups.length)return groups.length>before.groups.length?'Добавлен раздел':'Удалён раздел'
+ const i=groups.findIndex((g,k)=>g!==before.groups[k])
+ const g=groups[i],old=before.groups[i]
+ if(!g||old.id!==g.id)return 'Изменён порядок разделов'
+ if(g.name!==old.name)return 'Переименован раздел'
+ if(g.rows.length!==old.rows.length)return (g.rows.length>old.rows.length?'Добавлены позиции':'Удалены позиции')+' · '+g.name
+ const j=g.rows.findIndex((r,k)=>r!==old.rows[k])
+ const r=g.rows[j],prev=old.rows[j]
+ if(!r||prev.id!==r.id)return 'Изменён порядок позиций'
+ const action=prev.qty!==r.qty?'Изменено количество':prev.price!==r.price?'Изменена цена':'Изменена позиция'
+ return action+' · '+r.name
+}
 export const newDoc = (num='001',contractor='') => ({
  id:uid(),num,title:'Новая смета',date:today(),address:'',client:'',contractor,phone:'',contract:'',term:'',note:'',state:0,
  fees:{overhead:0,profit:0,reserve:0,delivery:0,transport:0,discount:0,flat:false,vat:0,included:false,zero:false,advance:0},
- groups:[group('Основной раздел')],updated:Date.now()
+ groups:[group('Основной раздел')],rooms:[],ledger:[],budget:null,updated:Date.now()
 })
 export const row = (name='',unit='м²',price=0,kind=0,qty=1) => ({id:uid(),name,unit,price,kind,qty,comment:''})
 export const sample = () => ({
@@ -111,7 +166,7 @@ export function validate(data){
  const validRow=r=>{check([r.id,r.name,r.unit,r.comment].every(str)&&num(r.price)&&num(r.qty,1e6)&&kinds[r.kind]&&Number.isInteger(r.kind))}
  check(Array.isArray(data.docs)&&data.docs.length&&Array.isArray(data.custom)&&str(data.contractor))
  data.custom.forEach(validRow)
- for(const d of data.docs){
+ function validDoc(d){
   check([d.id,d.title,d.num,d.address,d.client,d.contractor,d.phone,d.contract,d.term,d.note].every(str)&&/^\d{4}-\d\d-\d\d$/.test(d.date)&&Number.isFinite(Date.parse(d.date))&&states[d.state]&&Array.isArray(d.groups)&&d.groups.length)
   for(const [key,value] of Object.entries(newDoc().fees)){
    if(key==='transport'&&d.fees[key]===undefined)continue
@@ -123,6 +178,25 @@ export function validate(data){
    for(const [k,v] of Object.entries(d.fees.modes))check(Object.hasOwn(charges,k)&&['percent','rub'].includes(v))
   }
   for(const g of d.groups){check(str(g.name)&&str(g.id)&&Array.isArray(g.rows));g.rows.forEach(validRow)}
+  check(d.budget==null||num(d.budget,1e12))
+  if(d.rooms!==undefined){
+   check(Array.isArray(d.rooms))
+   for(const r of d.rooms)check(str(r.id)&&str(r.name)&&[r.length,r.width,r.height].every(v=>num(v,1000))&&num(r.openings,1e6)&&!roomError(r))
+  }
+  if(d.ledger!==undefined){
+   check(Array.isArray(d.ledger))
+   for(const r of d.ledger)check(str(r.id)&&str(r.name)&&typeof r.income==='boolean'&&num(r.amount)&&r.amount>0&&Number.isInteger(r.kind)&&kinds[r.kind]&&/^\d{4}-\d\d-\d\d$/.test(r.date)&&Number.isFinite(Date.parse(r.date)))
+  }
+ }
+ for(const d of data.docs){
+  validDoc(d)
+  if(d.versions!==undefined){
+   check(Array.isArray(d.versions)&&d.versions.length<=historyLimit)
+   for(const item of d.versions){
+    check(str(item.label)&&Number.isFinite(item.at)&&Number.isFinite(new Date(item.at).getTime())&&item.doc.id===d.id&&item.doc.versions===undefined)
+    validDoc(item.doc)
+   }
+  }
  }
  check(data.docs.some(d=>d.id===data.current))
  return data

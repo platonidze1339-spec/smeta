@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react'
 import {X, Hammer, Package, Truck, Ellipsis, FolderPlus, Wallet, Check, Plus, Search, Trash2, Pencil, RotateCcw, Copy, FileText, ArrowLeft} from 'lucide-react'
-import {libraryRows,isPreset,kinds,units,states,fmt,round,rub,dateStr,totals,row,uid,lineTotal,charges,fixed} from './model.mjs'
+import {libraryRows,isPreset,kinds,units,states,fmt,round,rub,dateStr,totals,row,uid,lineTotal,charges,fixed,surfaces,measure,measureUnit} from './model.mjs'
 
 export function Icon({kind}){
  const Glyph=[Hammer,Package,Truck,Wallet][kind]
@@ -43,7 +43,11 @@ export function Modal({title,close,children,wide=false,submit,save='Сохран
 export function NumberField({value,onChange,label,decimal=2,max=1e9,inline=false}){
  const [draft,set]=useState(null)
  return <input aria-label={label} type="text" inputMode="decimal" autoComplete="off" className={inline?'number cell':'number'} value={draft??fmt(value)}
- onFocus={e=>{set(String(value).replace('.',','));const el=e.target;requestAnimationFrame(()=>el.select())}}
+ onFocus={e=>{
+  const el=e.target,initial=el.value
+  set(initial)
+  requestAnimationFrame(()=>{if(document.activeElement===el&&el.value===initial)el.select()})
+ }}
  onBlur={()=>set(null)}
  onKeyDown={e=>{if(e.key==='Enter'&&inline)e.currentTarget.blur()}}
  onChange={e=>{
@@ -108,6 +112,17 @@ export function RowEditor({d,initial,section,close,commit,editing,library}){
  {units.map(u=><option value={u} key={u}>{u}</option>)}<option value="">Ввести свою…</option></select>}
  </div>
  {field('Цена за единицу, ₽','price',{number:true})}
+ {!library&&!!d.rooms?.length&&<label className="span">Взять количество из обмеров
+ <select value="" onChange={e=>{
+  if(!e.target.value)return
+  const [index,key]=e.target.value.split(':')
+  const unit=measureUnit(key)
+  toggleOwn(false);setListed(unit);set({...r,unit,qty:measure(d.rooms[index])[key]})
+ }}>
+ <option value="">Выберите комнату и поверхность</option>
+ {d.rooms.map((room,i)=><optgroup key={room.id} label={room.name}>
+ {Object.entries(measure(room)).map(([key,value])=><option key={key} value={i+':'+key}>{surfaces[key]} · {fmt(value)} {measureUnit(key)}</option>)}
+ </optgroup>)}</select></label>}
  {!library&&<>{field('Количество','qty',{number:true,decimal:4,max:1e6})}<div className="fieldtotal">Сумма<strong>{rub(lineTotal(r))}</strong></div></>}
  {field('Комментарий к позиции','comment',{span:true,placeholder:'Марка, размер или пояснение для заказчика'})}
  {!library&&<label className="span check"><input type="checkbox" checked={add} onChange={e=>remember(e.target.checked)}/> Сохранить в моём справочнике</label>}
