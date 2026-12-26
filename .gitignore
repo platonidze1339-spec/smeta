@@ -1,0 +1,7 @@
+node_modules/
+tests/tmp/
+tools/*.tgz
+tools/Smeta.exe
+*.zip
+.env
+.env.*
